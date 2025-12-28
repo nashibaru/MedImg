@@ -11,11 +11,12 @@ using Microsoft.IdentityModel.Tokens;
 using praca_dyplomowa.Server.Data;
 using praca_dyplomowa.Server.Services;
 using System.Text;
+using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
-builder.Services.AddOpenApi(); // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
+builder.Services.AddOpenApi(); // https://aka.ms/aspnet/openapi
 
 builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
@@ -28,11 +29,14 @@ builder.Services.AddIdentity<User, IdentityRole<Guid>>(options =>
 
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.JwtOptionsKey));
 
-builder.Services.AddCors(opt =>
+builder.Services.AddCors(options =>
 {
-    opt.AddPolicy("CorsPolicy", options =>
+    options.AddPolicy("CorsPolicy", policy =>
     {
-        options.AllowAnyHeader().AllowAnyMethod().AllowCredentials().WithOrigins("http://localhost:5173");
+        policy.WithOrigins("https://localhost:5173", "http://localhost:5173")
+              .AllowAnyMethod()
+              .AllowAnyHeader()
+              .AllowCredentials();
     });
 });
 
@@ -78,7 +82,32 @@ builder.Services.AddAuthentication(options =>
     {
         OnMessageReceived = context =>
         {
-            context.Token = context.Request.Cookies["ACCESS_TOKEN"];
+            var token = context.Request.Cookies["ACCESS_TOKEN"];
+
+            Console.WriteLine($"=== JWT BEARER DEBUG ===");
+            Console.WriteLine($"Token from cookies: {(string.IsNullOrEmpty(token) ? "NULL" : $"FOUND ({token.Length} chars)")}");
+
+            if (!string.IsNullOrEmpty(token))
+            {
+                context.Token = token;
+            }
+            else
+            {
+                // Sprawdź też w headerze na wszelki wypadek
+                token = context.Request.Headers["Authorization"].FirstOrDefault()?.Replace("Bearer ", "");
+                if (!string.IsNullOrEmpty(token))
+                {
+                    context.Token = token;
+                }
+            }
+
+            return Task.CompletedTask;
+        },
+        OnAuthenticationFailed = context =>
+        {
+            Console.WriteLine($"=== JWT AUTH FAILED ===");
+            Console.WriteLine($"Exception: {context.Exception.Message}");
+            Console.WriteLine($"Token: {context.Request.Headers.Authorization.FirstOrDefault()}");
             return Task.CompletedTask;
         }
     };
@@ -89,15 +118,14 @@ builder.Services.AddHttpContextAccessor();
 
 var app = builder.Build();
 
-
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
 //app.UseDefaultFiles();
 //app.MapStaticAssets();
-app.UseCors("CorsPolicy");
 app.UseHttpsRedirection();
+app.UseCors("CorsPolicy");
 //app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -106,8 +134,7 @@ app.UseAuthorization();
 app.MapGet("/api/auth/login/google", ([FromQuery] string returnUrl, SignInManager<User> signInManager, HttpContext context, LinkGenerator linkGenerator) =>
 {
     var properties = signInManager.ConfigureExternalAuthenticationProperties("Google",
-        linkGenerator.GetPathByName(context, "GoogleLoginCallback")
-        + $"?returnUrl={returnUrl}");
+        linkGenerator.GetPathByName(context, "GoogleLoginCallback") + $"?returnUrl={returnUrl}");
 
     return Results.Challenge(properties, ["Google"]);
 });

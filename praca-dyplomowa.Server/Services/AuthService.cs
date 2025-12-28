@@ -2,6 +2,7 @@
 using Entities.Models;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text.Json;
@@ -131,23 +132,106 @@ public class AuthService(UserManager<User> userManager, SignInManager<User> sign
 
     public async Task<UserDTO> GetCurrentUserAsync(HttpContext context)
     {
-        var userIdClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-                         context.User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        _logger.LogInformation("=== AUTH SERVICE DEBUG ===");
+        _logger.LogInformation("Request Path: {Path}", context.Request.Path);
 
-        if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
+        // 1. Sprawdź WSZYSTKIE cookies
+        _logger.LogInformation("All cookies in request ({Count}):", context.Request.Cookies.Count);
+        foreach (var cookie in context.Request.Cookies)
         {
-            throw new UnauthorizedAccessException("Invalid user identifier");
+            _logger.LogInformation("  - {Key}: {Length} chars", cookie.Key, cookie.Value?.Length ?? 0);
         }
 
-        var user = await _userManager.FindByIdAsync(userId.ToString());
-        return user == null
-            ? throw new UnauthorizedAccessException("User not found")
-            : new UserDTO(
+        // 2. Sprawdź konkretnie ACCESS_TOKEN
+        var accessToken = context.Request.Cookies["ACCESS_TOKEN"];
+        _logger.LogInformation("ACCESS_TOKEN from cookies: {HasToken}",
+            string.IsNullOrEmpty(accessToken) ? "NULL/EMPTY" : $"FOUND ({accessToken.Length} chars)");
+
+        if (string.IsNullOrEmpty(accessToken))
+        {
+            // 3. Sprawdź czy może jest w headerze
+            var authHeader = context.Request.Headers["Authorization"].FirstOrDefault();
+            if (!string.IsNullOrEmpty(authHeader) && authHeader.StartsWith("Bearer "))
+            {
+                accessToken = authHeader.Substring("Bearer ".Length).Trim();
+                _logger.LogInformation("Found ACCESS_TOKEN in Authorization header: {Length} chars",
+                    accessToken.Length);
+            }
+            else
+            {
+                _logger.LogWarning("No ACCESS_TOKEN found in cookies or headers");
+                throw new UnauthorizedAccessException("No access token");
+            }
+        }
+
+        // 4. Zweryfikuj token
+        try
+        {
+            var handler = new JwtSecurityTokenHandler();
+
+            // 4a. Sprawdź czy token można przeczytać
+            if (!handler.CanReadToken(accessToken))
+            {
+                _logger.LogError("Cannot read JWT token (invalid format)");
+                throw new UnauthorizedAccessException("Invalid token format");
+            }
+
+            var jwtToken = handler.ReadJwtToken(accessToken);
+            _logger.LogInformation("JWT Token parsed successfully");
+            _logger.LogInformation("  Issuer: {Issuer}", jwtToken.Issuer);
+            _logger.LogInformation("  Audience: {Audience}", jwtToken.Audiences?.FirstOrDefault());
+            _logger.LogInformation("  Valid From: {ValidFrom}", jwtToken.ValidFrom);
+            _logger.LogInformation("  Valid To: {ValidTo}", jwtToken.ValidTo);
+            _logger.LogInformation("  Claims: {Count}", jwtToken.Claims.Count());
+
+            // 4b. Sprawdź czy token nie wygasł
+            if (jwtToken.ValidTo < DateTime.UtcNow)
+            {
+                _logger.LogWarning("Token expired at {Expired}, current time: {Now}",
+                    jwtToken.ValidTo, DateTime.UtcNow);
+                throw new UnauthorizedAccessException("Token expired");
+            }
+
+            // 4c. Pobierz użytkownika z bazy
+            var userId = jwtToken.Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrEmpty(userId))
+            {
+                userId = jwtToken.Claims.FirstOrDefault(c => c.Type == "sub")?.Value;
+            }
+
+            _logger.LogInformation("User ID from token: {UserId}", userId);
+
+            if (string.IsNullOrEmpty(userId))
+            {
+                throw new UnauthorizedAccessException("No user ID in token");
+            }
+
+            var user = await _userManager.FindByIdAsync(userId);
+            if (user == null)
+            {
+                _logger.LogWarning("User not found in database: {UserId}", userId);
+                throw new UnauthorizedAccessException("User not found");
+            }
+
+            _logger.LogInformation("User found: {Email}", user.Email);
+
+            return new UserDTO(
             user.Id.ToString(),
             user.DisplayName,
             user.PictureUrl,
             user.Email,
             user.Locale
-        );
+            );
+        }
+        catch (SecurityTokenException ex)
+        {
+            _logger.LogError(ex, "JWT validation failed");
+            throw new UnauthorizedAccessException("Invalid token");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unexpected error in GetCurrentUserAsync");
+            throw;
+        }
     }
 }

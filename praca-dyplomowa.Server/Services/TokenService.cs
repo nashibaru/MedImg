@@ -154,7 +154,7 @@ public class TokenService(IOptions<JwtOptions> options, IHttpContextAccessor acc
             Expires = expireAt,
             IsEssential = true,
             Secure = true,
-            SameSite = SameSiteMode.Strict
+            SameSite = SameSiteMode.Lax
         };
         try { _accessor.HttpContext?.Response.Cookies.Append(cookieName, token, cookieOptions); }
         catch (Exception ex) { _logger?.LogError(ex, "Failed to write refresh cookie"); }
