@@ -7,11 +7,12 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using praca_dyplomowa.Server.Data;
 using praca_dyplomowa.Server.Services;
+using praca_dyplomowa.Server.Services.Abstractions;
 using System.Text;
-using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -45,9 +46,9 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 
 builder.Services.AddAuthentication(options =>
 {
-    options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
-    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+    options.DefaultAuthenticateScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = CookieAuthenticationDefaults.AuthenticationScheme;
 })
 .AddCookie()
 .AddGoogle(googleOptions =>
@@ -94,7 +95,7 @@ builder.Services.AddAuthentication(options =>
             else
             {
                 // Sprawdź też w headerze na wszelki wypadek
-                token = context.Request.Headers["Authorization"].FirstOrDefault()?.Replace("Bearer ", "");
+                token = context.Request.Headers.Authorization.FirstOrDefault()?.Replace("Bearer ", "");
                 if (!string.IsNullOrEmpty(token))
                 {
                     context.Token = token;
@@ -116,6 +117,21 @@ builder.Services.AddAuthentication(options =>
 builder.Services.AddAuthorization();
 builder.Services.AddHttpContextAccessor();
 
+builder.Services.Configure<OrthancOptions>(builder.Configuration.GetSection(OrthancOptions.OrthancOptionsKey));
+
+builder.Services.AddLogging();
+builder.Services.AddScoped<IOrthancService, OrthancService>();
+//builder.Services.AddScoped<IDicomService, DicomService>();
+builder.Services.AddHttpClient<IDicomService, DicomService>("Orthanc", (serviceProvider, client) =>
+{
+    var options = serviceProvider.GetRequiredService<IOptions<OrthancOptions>>().Value;
+    client.BaseAddress = new Uri(options.BaseUrl);
+    var byteArray = Encoding.ASCII.GetBytes($"{options.Username}:{options.Password}");
+    client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", Convert.ToBase64String(byteArray));
+    client.Timeout = TimeSpan.FromMinutes(5);
+});
+builder.Services.AddScoped<BindingService>();
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
@@ -129,7 +145,6 @@ app.UseCors("CorsPolicy");
 //app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
-// Configure the HTTP request pipeline.
 
 app.MapGet("/api/auth/login/google", ([FromQuery] string returnUrl, SignInManager<User> signInManager, HttpContext context, LinkGenerator linkGenerator) =>
 {

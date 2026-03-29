@@ -1,6 +1,6 @@
 ﻿using Entities.Models;
 
-namespace praca_dyplomowa.Server.Services;
+namespace praca_dyplomowa.Server.Services.Abstractions;
 
 public interface ITokenService
 {

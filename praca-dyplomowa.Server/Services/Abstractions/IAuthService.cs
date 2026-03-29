@@ -2,7 +2,7 @@
 using Microsoft.AspNetCore.Authentication;
 using System.Security.Claims;
 
-namespace praca_dyplomowa.Server.Services
+namespace praca_dyplomowa.Server.Services.Abstractions
 {
     public interface IAuthService
     {

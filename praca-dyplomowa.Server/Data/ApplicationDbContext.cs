@@ -8,6 +8,7 @@ namespace praca_dyplomowa.Server.Data;
 public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : IdentityDbContext<User, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<RefreshToken> RefreshTokens { get; set; } = null!;
+    public DbSet<ContributionBinding> Bindings { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -36,6 +37,11 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
                 RoleConsts.AdminRole,
                 RoleConsts.UserRole
             );
+        });
+
+        builder.Entity<ContributionBinding>(entity =>
+        {
+            entity.HasKey(e => e.Id);
         });
     }
 }
